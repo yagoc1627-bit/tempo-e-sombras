@@ -1,0 +1,16 @@
+{
+  "name": "Tempo e Sombras",
+  "version": "1.0.0",
+  "manifest_version": 1,
+  "author": "Iago Cardoso",
+  "description": "Ciclo de dia e noite com sombras dinâmicas. Extensão comunitária para o Owlbear Rodeo, criada por Iago Cardoso.",
+  "icon": "/tempo-e-sombras/sol.svg",
+  "background_url": "/tempo-e-sombras/background.html",
+  "action": {
+    "title": "Tempo e Sombras",
+    "icon": "/tempo-e-sombras/sol.svg",
+    "popover": "/tempo-e-sombras/index.html",
+    "width": 320,
+    "height": 340
+  }
+}
