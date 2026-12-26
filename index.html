@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tempo e Sombras</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 20px; font: 14px system-ui, sans-serif; background: #1b2038; color: #f3efe2; text-align: center; }
+  #astro { font-size: 36px; }
+  #hora { font: 600 52px Georgia, serif; font-variant-numeric: tabular-nums; }
+  #periodo { color: #b9bdd6; margin-bottom: 18px; }
+  input { -webkit-appearance: none; appearance: none; width: 100%; height: 18px; border-radius: 9px;
+    background: linear-gradient(90deg,#0b1030 0 20%,#b0566a 26%,#f0b35a 31%,#8fd0f5 42% 60%,#f0a04a 71%,#7a3550 76%,#0b1030 83%); }
+  input::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: #ffd257; border: 3px solid #fff; cursor: grab; }
+  input::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: #ffd257; border: 3px solid #fff; cursor: grab; }
+  button { margin-top: 20px; width: 100%; padding: 12px; border: 0; border-radius: 8px; background: #ffd257; color: #1b2038; font: 600 15px system-ui; cursor: pointer; }
+  button[aria-pressed="true"] { background: #e8735a; }
+  :disabled { opacity: .45; cursor: default; }
+  small { display: block; margin-top: 12px; color: #b9bdd6; }
+</style>
+</head>
+<body>
+  <div id="astro">☀️</div>
+  <div id="hora">12:00</div>
+  <div id="periodo">Dia</div>
+  <input id="barra" type="range" min="0" max="1439" value="720" aria-label="Horário da mesa" disabled>
+  <button id="botao" aria-pressed="false" disabled>Ativar timer</button>
+  <small id="aviso">Abra uma cena no Owlbear Rodeo.</small>
+  <script type="module">
+    import { OBR, PADRAO, ler, salvar, minutoAtual } from "./comum.js";
+    const $ = (id) => document.getElementById(id);
+    let estado = PADRAO, mestre = false, espera = null;
+
+    function mostrar() {
+      const min = minutoAtual(estado), { ativo } = estado, h = min / 60;
+      $("hora").textContent = [Math.floor(h), min % 60].map((n) => String(n).padStart(2, "0")).join(":");
+      $("periodo").textContent = h < 5 ? "Madrugada" : h < 7 ? "Amanhecer" : h < 17 ? "Dia" : h < 19.5 ? "Entardecer" : "Noite";
+      $("astro").textContent = h >= 6 && h < 18 ? "☀️" : "🌙";
+      $("barra").value = min;
+      $("botao").textContent = ativo ? "Desativar timer" : "Ativar timer";
+      $("botao").setAttribute("aria-pressed", ativo);
+    }
+    async function carregar(pronta) {
+      $("barra").disabled = $("botao").disabled = !(pronta && mestre);
+      $("aviso").textContent = !pronta ? "Abra uma cena no Owlbear Rodeo."
+        : mestre ? "Com o timer ativo, 1 segundo vale 1 minuto na mesa." : "Só o mestre controla o tempo.";
+      if (pronta) { estado = ler(await OBR.scene.getMetadata()); mostrar(); }
+    }
+    $("barra").oninput = (e) => {
+      estado = { ...estado, min: Number(e.target.value), iniciadoEm: estado.ativo ? Date.now() : null };
+      mostrar();
+      espera ??= setTimeout(() => { espera = null; salvar(estado).catch(console.error); }, 150);
+    };
+    $("botao").onclick = () => {
+      if (espera) { clearTimeout(espera); espera = null; }
+      const min = minutoAtual(estado), ativo = !estado.ativo;
+      estado = { min, ativo, iniciadoEm: ativo ? Date.now() : null };
+      mostrar(); salvar(estado).catch(console.error);
+    };
+
+    OBR.onReady(async () => {
+      mestre = (await OBR.player.getRole()) === "GM";
+      OBR.scene.onMetadataChange((m) => { if (!espera) { estado = ler(m); mostrar(); } });
+      OBR.scene.onReadyChange(carregar);
+      OBR.player.onChange((p) => { mestre = p.role === "GM"; carregarCena(); });
+      async function carregarCena() { await carregar(await OBR.scene.isReady()); }
+      setInterval(() => { if (estado.ativo && !espera) mostrar(); }, 1000);
+      carregar(await OBR.scene.isReady());
+    });
+  </script>
+</body>
+</html>
