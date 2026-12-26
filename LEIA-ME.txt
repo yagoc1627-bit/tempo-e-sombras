@@ -1,0 +1,24 @@
+TEMPO E SOMBRAS — extensão para Owlbear Rodeo
+
+Contém ciclo de dia e noite, sombras nos tokens e relógio controlado pelo mestre.
+O timer avança 1 minuto na mesa a cada segundo real. O horário continua avançando
+com base no relógio dos dispositivos enquanto o timer estiver ativo; relógios
+muito diferentes entre jogadores podem causar diferença visual.
+
+INSTALAÇÃO
+1. Hospede todos os arquivos em um site HTTPS que permita CORS. Os arquivos devem
+   permanecer juntos, incluindo o manifest.json.
+2. No Owlbear Rodeo, adicione uma extensão personalizada usando o endereço HTTPS
+   completo do manifest.json. Instale/ative-a na sala e abra uma cena.
+3. O mestre pode mudar o horário e ativar/desativar o timer. Os efeitos são locais;
+   jogadores precisam ter a extensão ativa para vê-los.
+
+Para Netlify, o arquivo _headers já libera acesso CORS. Em outros provedores,
+configure Access-Control-Allow-Origin: * para o manifest.json e arquivos servidos.
+GitHub Pages permite CORS. Dependendo de como o Owlbear interpretar os caminhos
+do manifesto, em GitHub Pages de projeto pode ser necessário trocar os caminhos
+relativos do manifesto por /NOME-DO-REPOSITORIO/arquivo.
+
+Requer acesso à internet para carregar o SDK Owlbear pelo jsDelivr. Sombras e cores
+são aproximações visuais e não modificam o mapa nem a visão dos personagens.
+O temporizador usa o horário do dispositivo e não é um cronômetro de precisão.
