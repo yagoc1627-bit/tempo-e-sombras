@@ -6,18 +6,32 @@
 <title>Tempo e Sombras</title>
 <style>
   :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
   body { margin: 0; padding: 20px; font: 14px system-ui, sans-serif; background: #1b2038; color: #f3efe2; text-align: center; }
   #astro { font-size: 36px; }
   #hora { font: 600 52px Georgia, serif; font-variant-numeric: tabular-nums; }
   #periodo { color: #b9bdd6; margin-bottom: 18px; }
-  input { -webkit-appearance: none; appearance: none; width: 100%; height: 18px; border-radius: 9px;
+  #barra { -webkit-appearance: none; appearance: none; width: 100%; height: 18px; border-radius: 9px;
     background: linear-gradient(90deg,#0b1030 0 20%,#b0566a 26%,#f0b35a 31%,#8fd0f5 42% 60%,#f0a04a 71%,#7a3550 76%,#0b1030 83%); }
-  input::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: #ffd257; border: 3px solid #fff; cursor: grab; }
-  input::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: #ffd257; border: 3px solid #fff; cursor: grab; }
+  #barra::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: #ffd257; border: 3px solid #fff; cursor: grab; }
+  #barra::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: #ffd257; border: 3px solid #fff; cursor: grab; }
   button { margin-top: 20px; width: 100%; padding: 12px; border: 0; border-radius: 8px; background: #ffd257; color: #1b2038; font: 600 15px system-ui; cursor: pointer; }
   button[aria-pressed="true"] { background: #e8735a; }
   :disabled { opacity: .45; cursor: default; }
   small { display: block; margin-top: 12px; color: #b9bdd6; }
+  .painel-luzes { width: min(100%, 440px); margin: 24px auto 0; padding: 16px; text-align: left; border: 1px solid #444b6b; border-radius: 12px; background: #222944; }
+  .painel-luzes h2 { margin: 0 0 8px; font: 600 19px system-ui, sans-serif; }
+  .painel-luzes p { margin: 7px 0 14px; color: #c5c9dc; line-height: 1.4; }
+  .campo-luz { display: grid; gap: 6px; margin-top: 12px; }
+  .campo-luz label { color: #e5e5f0; font-weight: 600; }
+  #raio-luz { width: 100%; padding: 10px; border: 1px solid #59617f; border-radius: 7px; background: #171c31; color: #fff; font: inherit; }
+  #cor-luz { width: 100%; min-height: 44px; padding: 4px; border: 1px solid #59617f; border-radius: 7px; background: #171c31; }
+  .painel-luzes button { margin-top: 12px; }
+  #salvar-luz { background: #9bd8b0; }
+  #remover-luz { background: #e98983; }
+  #luz-selecao { min-height: 1.4em; font-weight: 600; color: #f3efe2; }
+  #luz-aviso { min-height: 1.4em; }
+  @media (max-width: 420px) { body { padding: 14px; } .painel-luzes { padding: 13px; } }
 </style>
 </head>
 <body>
@@ -27,10 +41,29 @@
   <input id="barra" type="range" min="0" max="1439" value="720" aria-label="Horário da mesa" disabled>
   <button id="botao" aria-pressed="false" disabled>Ativar timer</button>
   <small id="aviso">Abra uma cena no Owlbear Rodeo.</small>
+
+  <section class="painel-luzes" aria-labelledby="titulo-luzes">
+    <h2 id="titulo-luzes">Luzes da cena</h2>
+    <p>Como mestre, selecione exatamente um item visível no mapa, escolha alcance e cor e salve. A luz aparece sobre o item; não respeita paredes.</p>
+    <div id="luz-selecao" role="status" aria-live="polite">Abra uma cena no Owlbear Rodeo.</div>
+    <div class="campo-luz">
+      <label for="raio-luz">Raio da luz (quadrados)</label>
+      <input id="raio-luz" type="number" min="1" max="12" step="1" value="4" disabled>
+    </div>
+    <div class="campo-luz">
+      <label for="cor-luz">Cor</label>
+      <input id="cor-luz" type="color" value="#ffd36a" disabled>
+    </div>
+    <button id="salvar-luz" type="button" disabled>Criar / atualizar luz</button>
+    <button id="remover-luz" type="button" disabled>Remover luz do item</button>
+    <small id="luz-aviso" role="status" aria-live="polite">Só o mestre pode configurar luzes.</small>
+  </section>
   <script type="module">
-    import { OBR, PADRAO, ler, salvar, minutoAtual } from "./comum.js";
+    import { OBR, PADRAO, ler, salvar, minutoAtual, lerLuzes, CHAVE_LUZES, MAX_LUZES } from "./comum.js?v=1.1.0";
     const $ = (id) => document.getElementById(id);
     let estado = PADRAO, mestre = false, espera = null;
+    let cenaPronta = false, itemSelecionado = null, luzes = [];
+    let ultimaLuzMostrada = null, sequenciaSelecao = 0;
 
     function mostrar() {
       const min = minutoAtual(estado), { ativo } = estado, h = min / 60;
@@ -41,11 +74,100 @@
       $("botao").textContent = ativo ? "Desativar timer" : "Ativar timer";
       $("botao").setAttribute("aria-pressed", ativo);
     }
+    function lerListaLuzes(meta) {
+      try { luzes = lerLuzes(meta); }
+      catch (erro) { console.error("Não foi possível ler as luzes da cena:", erro); luzes = []; }
+      if (!Array.isArray(luzes)) luzes = [];
+      renderizarLuzes();
+    }
+    function luzDoItem() { return itemSelecionado ? luzes.find((l) => l.itemId === itemSelecionado.id) : null; }
+    function renderizarLuzes() {
+      const item = itemSelecionado, existente = luzDoItem();
+      const podeEditar = cenaPronta && mestre && !!item;
+      $("raio-luz").disabled = !podeEditar;
+      $("cor-luz").disabled = !podeEditar;
+      $("salvar-luz").disabled = !podeEditar;
+      $("remover-luz").disabled = !podeEditar || !existente;
+      const assinatura = item ? JSON.stringify([item.id, existente]) : null;
+      if (item) {
+        const nome = item.name || item.label || "Item selecionado";
+        $("luz-selecao").textContent = `${nome}${existente ? " — já tem luz" : " — sem luz"}`;
+        if (assinatura !== ultimaLuzMostrada) {
+          $("raio-luz").value = existente ? String(existente.raio) : "4";
+          $("cor-luz").value = existente ? existente.cor : "#ffd36a";
+        }
+      } else {
+        $("luz-selecao").textContent = cenaPronta ? "Selecione exatamente um item visível." : "Abra uma cena no Owlbear Rodeo.";
+      }
+      ultimaLuzMostrada = assinatura;
+      if (!mestre) $("luz-aviso").textContent = "Só o mestre pode configurar luzes.";
+      else if (!cenaPronta) $("luz-aviso").textContent = "Abra uma cena para configurar as luzes.";
+      else if (!item) $("luz-aviso").textContent = "Selecione exatamente um item visível no mapa.";
+      else if (luzes.length >= MAX_LUZES && !existente) $("luz-aviso").textContent = `Limite de ${MAX_LUZES} luzes atingido. Remova uma luz antes de criar outra.`;
+      else $("luz-aviso").textContent = existente ? "Ajuste os valores e salve para atualizar." : `Você pode criar até ${MAX_LUZES} luzes na cena.`;
+    }
+    async function atualizarSelecao() {
+      const sequencia = ++sequenciaSelecao;
+      if (!cenaPronta) { itemSelecionado = null; renderizarLuzes(); return; }
+      try {
+        const ids = await OBR.player.getSelection();
+        if (sequencia !== sequenciaSelecao) return;
+        if (!Array.isArray(ids) || ids.length !== 1) { itemSelecionado = null; renderizarLuzes(); return; }
+        const encontrados = await OBR.scene.items.getItems(ids);
+        if (sequencia !== sequenciaSelecao) return;
+        itemSelecionado = Array.isArray(encontrados) && encontrados.length === 1 && encontrados[0].visible ? encontrados[0] : null;
+        renderizarLuzes();
+      } catch (erro) {
+        if (sequencia !== sequenciaSelecao) return;
+        console.error("Falha ao obter o item selecionado:", erro);
+        itemSelecionado = null;
+        renderizarLuzes();
+        $("luz-aviso").textContent = "Não foi possível ler a seleção. Tente selecionar o item novamente.";
+      }
+    }
     async function carregar(pronta) {
-      $("barra").disabled = $("botao").disabled = !(pronta && mestre);
-      $("aviso").textContent = !pronta ? "Abra uma cena no Owlbear Rodeo."
+      cenaPronta = !!pronta;
+      $("barra").disabled = $("botao").disabled = !(cenaPronta && mestre);
+      $("aviso").textContent = !cenaPronta ? "Abra uma cena no Owlbear Rodeo."
         : mestre ? "Com o timer ativo, 1 segundo vale 1 minuto na mesa." : "Só o mestre controla o tempo.";
-      if (pronta) { estado = ler(await OBR.scene.getMetadata()); mostrar(); }
+      if (cenaPronta) {
+        try { const meta = await OBR.scene.getMetadata(); estado = ler(meta); lerListaLuzes(meta); }
+        catch (erro) { console.error("Falha ao carregar dados da cena:", erro); $("luz-aviso").textContent = "Não foi possível carregar os dados da cena."; }
+        mostrar();
+      } else { itemSelecionado = null; renderizarLuzes(); }
+      await atualizarSelecao();
+    }
+    async function gravarLuz(remover = false) {
+      if (!cenaPronta || !mestre || !itemSelecionado) return;
+      const itemId = itemSelecionado.id;
+      const raio = Number($("raio-luz").value);
+      if (!remover && (!Number.isInteger(raio) || raio < 1 || raio > 12)) {
+        $("luz-aviso").textContent = "O raio deve ser um número inteiro entre 1 e 12 quadrados.";
+        return;
+      }
+      try {
+        const metaAtual = await OBR.scene.getMetadata();
+        const listaAtual = lerLuzes(metaAtual);
+        const lista = Array.isArray(listaAtual) ? [...listaAtual] : [];
+        const indice = lista.findIndex((l) => l.itemId === itemId);
+        if (remover) {
+          if (indice < 0) { luzes = lista; renderizarLuzes(); $("luz-aviso").textContent = "Este item não tem uma luz para remover."; return; }
+          lista.splice(indice, 1);
+        } else {
+          if (indice < 0 && lista.length >= MAX_LUZES) {
+            luzes = lista; renderizarLuzes(); $("luz-aviso").textContent = `Limite de ${MAX_LUZES} luzes atingido. Remova uma luz antes de criar outra.`; return;
+          }
+          const nova = { itemId, raio, cor: $("cor-luz").value };
+          if (indice < 0) lista.push(nova); else lista[indice] = nova;
+        }
+        await OBR.scene.setMetadata({ [CHAVE_LUZES]: lista });
+        luzes = lista;
+        renderizarLuzes();
+        $("luz-aviso").textContent = remover ? "Luz removida do item." : "Luz salva para este item.";
+      } catch (erro) {
+        console.error("Falha ao salvar luzes:", erro);
+        $("luz-aviso").textContent = "Não foi possível salvar. Verifique se a cena ainda está aberta e tente novamente.";
+      }
     }
     $("barra").oninput = (e) => {
       estado = { ...estado, min: Number(e.target.value), iniciadoEm: estado.ativo ? Date.now() : null };
@@ -58,13 +180,17 @@
       estado = { min, ativo, iniciadoEm: ativo ? Date.now() : null };
       mostrar(); salvar(estado).catch(console.error);
     };
+    $("salvar-luz").onclick = () => gravarLuz(false);
+    $("remover-luz").onclick = () => gravarLuz(true);
 
     OBR.onReady(async () => {
       mestre = (await OBR.player.getRole()) === "GM";
-      OBR.scene.onMetadataChange((m) => { if (!espera) { estado = ler(m); mostrar(); } });
+      OBR.scene.onMetadataChange((m) => {
+        if (!espera) { estado = ler(m); mostrar(); }
+        lerListaLuzes(m);
+      });
       OBR.scene.onReadyChange(carregar);
-      OBR.player.onChange((p) => { mestre = p.role === "GM"; carregarCena(); });
-      async function carregarCena() { await carregar(await OBR.scene.isReady()); }
+      OBR.player.onChange((p) => { mestre = p.role === "GM"; $("barra").disabled = $("botao").disabled = !(cenaPronta && mestre); renderizarLuzes(); atualizarSelecao(); });
       setInterval(() => { if (estado.ativo && !espera) mostrar(); }, 1000);
       carregar(await OBR.scene.isReady());
     });
