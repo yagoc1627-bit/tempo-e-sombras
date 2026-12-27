@@ -24,10 +24,16 @@ export function lerLuzes(meta) {
     if (ids.has(luz.itemId)) continue;
 
     ids.add(luz.itemId);
+    const angulo = [360, 180, 90, 45].includes(luz.angulo) ? luz.angulo : 360;
+    const direcao = Number.isFinite(luz.direcao) ? ((luz.direcao % 360) + 360) % 360 : 0;
+    const efeito = ["fixa", "pulsar", "chama", "piscar"].includes(luz.efeito) ? luz.efeito : "fixa";
     luzes.push({
       itemId: luz.itemId,
       raio: Math.min(12, Math.max(1, luz.raio)),
-      cor: luz.cor.toLowerCase()
+      cor: luz.cor.toLowerCase(),
+      angulo,
+      direcao,
+      efeito
     });
   }
   return luzes;
