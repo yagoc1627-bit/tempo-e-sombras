@@ -1,15 +1,15 @@
 {
   "name": "Tempo e Sombras",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "manifest_version": 1,
   "author": "Iago Cardoso",
   "description": "Ciclo de dia e noite, sombras e luzes coloridas para Owlbear Rodeo.",
   "icon": "/tempo-e-sombras/sol.svg",
-  "background_url": "/tempo-e-sombras/background.html?v=1.1.0",
+  "background_url": "/tempo-e-sombras/background.html?v=1.2.0",
   "action": {
     "title": "Tempo e Sombras",
     "icon": "/tempo-e-sombras/sol.svg",
-    "popover": "/tempo-e-sombras/index.html?v=1.1.0",
+    "popover": "/tempo-e-sombras/index.html?v=1.2.0",
     "width": 320,
     "height": 600
   }
