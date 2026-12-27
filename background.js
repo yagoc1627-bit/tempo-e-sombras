@@ -1,9 +1,11 @@
-import { OBR, buildEffect, PADRAO, ler, lerLuzes, MAX_LUZES, minutoAtual } from "./comum.js?v=1.1.0";
+import { OBR, buildEffect, PADRAO, ler, lerLuzes, MAX_LUZES, minutoAtual } from "./comum.js?v=1.2.0";
 
 const MARCA = "br.iagocardoso.tempo/item";
 // Alterar a chave remove o céu antigo se ainda existir na cena local.
-const CEU = "ceu-v3";
+const CEU = "ceu-v4";
 let estado = PADRAO, luzes = [], mestre = false, ocupado = false, pendente = false;
+let cenaPronta = false, animacaoVisivel = false, animacaoOcupada = false;
+const inicioAnimacao = performance.now();
 
 // hora, vermelho, verde, azul, escuridão
 const CORES = [
@@ -29,13 +31,37 @@ function ceu(min) {
 const SKSL_CEU = `
 uniform vec3 cor;
 uniform float alfa;
-${Array.from({ length: MAX_LUZES }, (_, i) => `uniform vec3 luz${i}; uniform vec3 tom${i};`).join("\n")}
+uniform float tempoAnimacao;
+${Array.from({ length: MAX_LUZES }, (_, i) => `uniform vec3 luz${i}; uniform vec3 tom${i}; uniform vec2 direcao${i}; uniform vec2 parametros${i};`).join("\n")}
 half4 main(float2 coord) {
   float mascara = 0.0;
   vec3 tonalidade = vec3(0.0);
+  float tempo = tempoAnimacao;
   ${Array.from({ length: MAX_LUZES }, (_, i) => `
   if (luz${i}.z > 0.0) {
-    float m = 1.0 - smoothstep(luz${i}.z * 0.25, luz${i}.z, distance(coord, luz${i}.xy));
+    float fase = float(${i}) * 1.618;
+    float fatorRaio = 1.0;
+    float intensidade = 1.0;
+    if (parametros${i}.y > 0.5 && parametros${i}.y < 1.5) {
+      fatorRaio = 1.0 + 0.08 * sin(tempo * 2.2 + fase);
+    } else if (parametros${i}.y > 1.5 && parametros${i}.y < 2.5) {
+      fatorRaio = 0.94 + 0.05 * sin(tempo * 6.1 + fase) + 0.025 * sin(tempo * 9.7 + fase * 1.7);
+    } else if (parametros${i}.y > 2.5) {
+      float pisca = 0.5 + 0.5 * sin(tempo * 7.0 + fase);
+      fatorRaio = 0.88 + 0.12 * pisca;
+      intensidade = 0.62 + 0.38 * pisca;
+    }
+    float alcance = luz${i}.z * fatorRaio;
+    float distancia = distance(coord, luz${i}.xy);
+    float radial = 1.0 - smoothstep(alcance * 0.25, alcance, distancia);
+    float angular = 1.0;
+    if (parametros${i}.x < 359.5 && distancia > 0.001) {
+      float limiar = cos(radians(parametros${i}.x * 0.5));
+      float margem = 0.025;
+      vec2 paraPixel = (coord - luz${i}.xy) / distancia;
+      angular = smoothstep(limiar - margem, limiar + margem, dot(paraPixel, direcao${i}));
+    }
+    float m = radial * angular * intensidade;
     if (m > mascara) { mascara = m; tonalidade = tom${i}; }
   }`).join("\n")}
   float sombra = clamp(alfa, 0.0, 0.60) * (1.0 - mascara);
@@ -46,27 +72,40 @@ half4 main(float2 coord) {
 }`;
 
 async function uniformsLuzes() {
-  const ids = luzes.map((l) => l.itemId);
+  const entradas = luzes.slice(0, MAX_LUZES);
+  const ids = entradas.map((l) => l.itemId);
   const itens = ids.length ? await OBR.scene.items.getItems(ids) : [];
   const porId = new Map(itens.filter((i) => i.visible).map((i) => [i.id, i]));
   const dpiAtual = ids.length ? await OBR.scene.grid.getDpi() : 1;
   const dpi = Number.isFinite(dpiAtual) && dpiAtual > 0 ? dpiAtual : 150;
-  const dados = await Promise.all(luzes.map(async (luz) => {
-    if (!porId.has(luz.itemId)) return null;
+  const dados = await Promise.all(entradas.map(async (luz) => {
+    const item = porId.get(luz.itemId);
+    if (!item) return null;
     try {
       const caixa = await OBR.scene.items.getItemBounds([luz.itemId]);
       if (!Number.isFinite(caixa.center.x) || !Number.isFinite(caixa.center.y)) return null;
-      return { ...luz, centro: caixa.center, pixels: luz.raio * dpi };
+      const angulos = [360, 180, 90, 45];
+      const angulo = angulos.includes(luz.angulo) ? luz.angulo : 360;
+      const direcao = Number.isFinite(luz.direcao) ? luz.direcao : 0;
+      const rotacao = Number.isFinite(item.rotation) ? item.rotation : 0;
+      const graus = ((direcao + rotacao) % 360 + 360) % 360;
+      const rad = graus * Math.PI / 180;
+      const efeitos = { fixa: 0, pulsar: 1, chama: 2, piscar: 3 };
+      const efeito = Object.hasOwn(efeitos, luz.efeito) ? efeitos[luz.efeito] : 0;
+      return { ...luz, angulo, direcaoXY: { x: Math.cos(rad), y: Math.sin(rad) }, efeito, centro: caixa.center, pixels: luz.raio * dpi };
     } catch (e) { console.warn("Luz sem item válido:", luz.itemId, e); return null; }
   }));
+  animacaoVisivel = dados.some((l) => l && l.pixels > 0 && l.efeito !== 0);
   return Array.from({ length: MAX_LUZES }, (_, i) => {
     const l = dados[i];
     const cor = l ? [1, 3, 5].map((j) => parseInt(l.cor.slice(j, j + 2), 16) / 255) : [0, 0, 0];
     return [
       { name: `luz${i}`, value: { x: l?.centro.x ?? 0, y: l?.centro.y ?? 0, z: l?.pixels ?? 0 } },
-      { name: `tom${i}`, value: { x: cor[0], y: cor[1], z: cor[2] } }
+      { name: `tom${i}`, value: { x: cor[0], y: cor[1], z: cor[2] } },
+      { name: `direcao${i}`, value: l?.direcaoXY ?? { x: 1, y: 0 } },
+      { name: `parametros${i}`, value: { x: l?.angulo ?? 360, y: l?.efeito ?? 0 } }
     ];
-  }).flat();
+  }).flat().concat([{ name: "tempoAnimacao", value: (performance.now() - inicioAnimacao) / 1000 }]);
 }
 
 const SKSL_SOMBRA = `
@@ -98,7 +137,8 @@ function astro(min) {
 }
 
 async function desenhar() {
-  if (!(await OBR.scene.isReady())) return;
+  if (!(await OBR.scene.isReady())) { cenaPronta = false; animacaoVisivel = false; return; }
+  cenaPronta = true;
   const minuto = minutoAtual(estado);
   const tokens = await OBR.scene.items.getItems(
     (i) => i.type === "IMAGE" && ["CHARACTER", "MOUNT", "PROP"].includes(i.layer) && (i.visible || mestre)
@@ -151,23 +191,62 @@ async function desenhar() {
   });
 }
 
-// evita dois desenhos ao mesmo tempo
+// Evita concorrência entre desenhos completos e atualizações da textura animada.
 async function atualizar() {
   pendente = true;
-  if (ocupado) return;
+  if (ocupado || animacaoOcupada) return;
   ocupado = true;
-  while (pendente) {
-    pendente = false;
-    try { await desenhar(); } catch (e) { console.error("Tempo e Sombras:", e); }
+  try {
+    while (pendente) {
+      pendente = false;
+      try { await desenhar(); } catch (e) { console.error("Tempo e Sombras:", e); }
+    }
+  } finally {
+    ocupado = false;
+    if (pendente) queueMicrotask(() => atualizar());
   }
-  ocupado = false;
+}
+
+// Atualiza somente a textura do céu; as sombras dos tokens não são redesenhadas.
+async function atualizarAnimacao() {
+  if (!animacaoVisivel || !cenaPronta || ocupado || animacaoOcupada) return;
+  animacaoOcupada = true;
+  try {
+    if (!(await OBR.scene.isReady())) { cenaPronta = false; animacaoVisivel = false; return; }
+    const ceus = await OBR.scene.local.getItems((i) => i.metadata?.[MARCA] === CEU);
+    if (!(await OBR.scene.isReady())) { cenaPronta = false; animacaoVisivel = false; return; }
+    if (!ceus.length) { animacaoVisivel = false; return; }
+    const tempo = (performance.now() - inicioAnimacao) / 1000;
+    await OBR.scene.local.updateItems(ceus, (itens) => {
+      for (const item of itens) {
+        const uniform = item.uniforms?.find((u) => u.name === "tempoAnimacao");
+        if (uniform) uniform.value = tempo;
+      }
+    });
+  } catch (e) {
+    cenaPronta = false;
+    animacaoVisivel = false;
+    console.warn("Animação de luz interrompida:", e);
+  } finally {
+    animacaoOcupada = false;
+    if (pendente) void atualizar();
+  }
 }
 
 async function carregar(pronta) {
-  if (!pronta) return;
-  const meta = await OBR.scene.getMetadata();
-  estado = ler(meta); luzes = lerLuzes(meta);
-  atualizar();
+  cenaPronta = pronta;
+  if (!pronta) { animacaoVisivel = false; return; }
+  try {
+    if (!(await OBR.scene.isReady())) { cenaPronta = false; animacaoVisivel = false; return; }
+    const meta = await OBR.scene.getMetadata();
+    if (!(await OBR.scene.isReady())) { cenaPronta = false; animacaoVisivel = false; return; }
+    estado = ler(meta); luzes = lerLuzes(meta);
+    void atualizar();
+  } catch (e) {
+    cenaPronta = false;
+    animacaoVisivel = false;
+    console.warn("Cena fechada durante leitura:", e);
+  }
 }
 
 OBR.onReady(async () => {
@@ -181,4 +260,5 @@ OBR.onReady(async () => {
 
   // O relógio é calculado a partir da hora de início, sem gravar a cena a cada segundo.
   setInterval(() => { if (estado.ativo) atualizar(); }, 2000);
+  setInterval(atualizarAnimacao, 150);
 });
