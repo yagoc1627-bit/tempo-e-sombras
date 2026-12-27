@@ -1,9 +1,9 @@
-import { OBR, buildEffect, PADRAO, ler, minutoAtual } from "./comum.js";
+import { OBR, buildEffect, PADRAO, ler, lerLuzes, MAX_LUZES, minutoAtual } from "./comum.js?v=1.1.0";
 
 const MARCA = "br.iagocardoso.tempo/item";
 // Alterar a chave remove o céu antigo se ainda existir na cena local.
-const CEU = "ceu-v2";
-let estado = PADRAO, mestre = false, ocupado = false, pendente = false;
+const CEU = "ceu-v3";
+let estado = PADRAO, luzes = [], mestre = false, ocupado = false, pendente = false;
 
 // hora, vermelho, verde, azul, escuridão
 const CORES = [
@@ -24,14 +24,50 @@ function ceu(min) {
   ];
 }
 
+// Cada luz usa coordenadas do mundo, como `coord` no efeito VIEWPORT.
+// Fontes ausentes recebem raio zero; nunca substituem a cena por preto.
 const SKSL_CEU = `
 uniform vec3 cor;
 uniform float alfa;
+${Array.from({ length: MAX_LUZES }, (_, i) => `uniform vec3 luz${i}; uniform vec3 tom${i};`).join("\n")}
 half4 main(float2 coord) {
-  // Uma película translúcida é composta sobre o mapa, sem substituir a cena.
-  half a = half(clamp(alfa, 0.0, 0.60));
-  return half4(half3(cor) * a, a);
+  float mascara = 0.0;
+  vec3 tonalidade = vec3(0.0);
+  ${Array.from({ length: MAX_LUZES }, (_, i) => `
+  if (luz${i}.z > 0.0) {
+    float m = 1.0 - smoothstep(luz${i}.z * 0.25, luz${i}.z, distance(coord, luz${i}.xy));
+    if (m > mascara) { mascara = m; tonalidade = tom${i}; }
+  }`).join("\n")}
+  float sombra = clamp(alfa, 0.0, 0.60) * (1.0 - mascara);
+  float brilho = mascara * 0.12;
+  float a = brilho + sombra * (1.0 - brilho);
+  vec3 rgb = tonalidade * brilho + cor * sombra * (1.0 - brilho);
+  return half4(half3(rgb), half(a));
 }`;
+
+async function uniformsLuzes() {
+  const ids = luzes.map((l) => l.itemId);
+  const itens = ids.length ? await OBR.scene.items.getItems(ids) : [];
+  const porId = new Map(itens.filter((i) => i.visible).map((i) => [i.id, i]));
+  const dpiAtual = ids.length ? await OBR.scene.grid.getDpi() : 1;
+  const dpi = Number.isFinite(dpiAtual) && dpiAtual > 0 ? dpiAtual : 150;
+  const dados = await Promise.all(luzes.map(async (luz) => {
+    if (!porId.has(luz.itemId)) return null;
+    try {
+      const caixa = await OBR.scene.items.getItemBounds([luz.itemId]);
+      if (!Number.isFinite(caixa.center.x) || !Number.isFinite(caixa.center.y)) return null;
+      return { ...luz, centro: caixa.center, pixels: luz.raio * dpi };
+    } catch (e) { console.warn("Luz sem item válido:", luz.itemId, e); return null; }
+  }));
+  return Array.from({ length: MAX_LUZES }, (_, i) => {
+    const l = dados[i];
+    const cor = l ? [1, 3, 5].map((j) => parseInt(l.cor.slice(j, j + 2), 16) / 255) : [0, 0, 0];
+    return [
+      { name: `luz${i}`, value: { x: l?.centro.x ?? 0, y: l?.centro.y ?? 0, z: l?.pixels ?? 0 } },
+      { name: `tom${i}`, value: { x: cor[0], y: cor[1], z: cor[2] } }
+    ];
+  }).flat();
+}
 
 const SKSL_SOMBRA = `
 uniform vec2 size;
@@ -69,7 +105,7 @@ async function desenhar() {
   );
   const sol = astro(minuto);
   const desejados = new Map();
-  desejados.set(CEU, { uniforms: ceu(minuto) });
+  desejados.set(CEU, { uniforms: [...ceu(minuto), ...await uniformsLuzes()] });
 
   await Promise.all(tokens.map(async (token) => {
     const caixa = await OBR.scene.items.getItemBounds([token.id]);
@@ -129,14 +165,16 @@ async function atualizar() {
 
 async function carregar(pronta) {
   if (!pronta) return;
-  estado = ler(await OBR.scene.getMetadata());
+  const meta = await OBR.scene.getMetadata();
+  estado = ler(meta); luzes = lerLuzes(meta);
   atualizar();
 }
 
 OBR.onReady(async () => {
   mestre = (await OBR.player.getRole()) === "GM";
-  OBR.scene.onMetadataChange((m) => { estado = ler(m); atualizar(); });
+  OBR.scene.onMetadataChange((m) => { estado = ler(m); luzes = lerLuzes(m); atualizar(); });
   OBR.scene.items.onChange(atualizar);
+  OBR.scene.grid.onChange(atualizar);
   OBR.scene.onReadyChange(carregar);
   OBR.player.onChange((p) => { mestre = p.role === "GM"; atualizar(); });
   carregar(await OBR.scene.isReady());
