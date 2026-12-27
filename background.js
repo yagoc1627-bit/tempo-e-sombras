@@ -1,7 +1,8 @@
 import { OBR, buildEffect, PADRAO, ler, minutoAtual } from "./comum.js";
 
 const MARCA = "br.iagocardoso.tempo/item";
-const CEU = "ceu";
+// Alterar a chave remove o céu antigo se ainda existir na cena local.
+const CEU = "ceu-v2";
 let estado = PADRAO, mestre = false, ocupado = false, pendente = false;
 
 // hora, vermelho, verde, azul, escuridão
@@ -24,14 +25,12 @@ function ceu(min) {
 }
 
 const SKSL_CEU = `
-uniform shader scene;
-uniform mat3 modelView;
 uniform vec3 cor;
 uniform float alfa;
 half4 main(float2 coord) {
-  vec2 uv = (vec3(coord, 1) * modelView).xy;
-  half4 original = scene.eval(uv);
-  return half4(mix(original.rgb, half3(cor) * original.a, half(alfa)), original.a);
+  // Uma película translúcida é composta sobre o mapa, sem substituir a cena.
+  half a = half(clamp(alfa, 0.0, 0.60));
+  return half4(half3(cor) * a, a);
 }`;
 
 const SKSL_SOMBRA = `
@@ -98,7 +97,9 @@ async function desenhar() {
   const novos = [...desejados].filter(([id]) => !ids.has(id)).map(([id, d]) => {
     const b = buildEffect().metadata({ [MARCA]: id })
       .uniforms(d.uniforms).locked(true).disableHit(true);
-    if (!d.token) return b.effectType("VIEWPORT").layer("POST_PROCESS").sksl(SKSL_CEU).build();
+    // A camada RULER fica acima do mapa e dos tokens, mas abaixo da névoa.
+    // SRC_OVER preserva os pixels da cena por trás da película.
+    if (!d.token) return b.effectType("VIEWPORT").layer("RULER").blendMode("SRC_OVER").sksl(SKSL_CEU).build();
     return b.effectType("STANDALONE").layer("DRAWING").sksl(SKSL_SOMBRA)
       .width(d.width).height(d.height).position(d.position)
       .attachedTo(d.token).disableAttachmentBehavior(["ROTATION", "SCALE"]).build();
